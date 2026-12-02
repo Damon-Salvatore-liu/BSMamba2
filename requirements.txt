@@ -1,0 +1,15 @@
+# Install CUDA-enabled PyTorch first, as described in README.md.
+torch==2.1.2
+numpy==1.26.3
+PyYAML==6.0.2
+einops==0.8.0
+pandas==2.2.3
+joblib==1.4.2
+tqdm==4.67.1
+wandb==0.18.7
+packaging==24.2
+ninja==1.11.1.2
+triton==2.1.0
+transformers==4.46.3
+causal-conv1d==1.2.2.post1
+mamba-ssm==2.0.4
