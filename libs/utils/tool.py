@@ -36,6 +36,9 @@ def temporal_iou(pred_segments, target_segments):
     return iou
 
 
+# Distribution projection and distance decoding adapt MMDetection utilities
+# (Apache-2.0) to two temporal boundaries in BSMamba2, released 2026-12-02.
+# Copyright (c) OpenMMLab. All rights reserved. See THIRD_PARTY_NOTICES.md.
 class Project(torch.nn.Module):
     """
     A fixed project layer for distribution

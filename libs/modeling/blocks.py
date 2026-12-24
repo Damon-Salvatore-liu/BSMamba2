@@ -1616,7 +1616,10 @@ class DeepInterpolator(nn.Module):
         reco,mask = self.expansion(feat,mask)
         return inputs.detach(),reco, cls_socres
 
-# -------------------------------------从这里添加
+# MaxPooler, EmbeddingModule, StemModule and BranchModule derive from
+# lsy0882/RDFA-S6 (GPL v3). BSMamba2 modifications released 2026-12-02
+# include Mamba2, revised pooling and a temporal transition gate.
+# See LICENSE and THIRD_PARTY_NOTICES.md.
 class MaxPooler(nn.Module):
     def __init__(self, kernel_size, stride, padding):
         super().__init__()
@@ -1874,9 +1877,9 @@ class StemModule(nn.Module):
                 x = x_t
                 if self.use_dual_mamba2:
                     with torch.backends.cudnn.flags(enabled=False):
-                        x_c = block['adaptive_pool'](recurrent_input)  # b c l -> b c l//4
+                        x_c = block['adaptive_pool'](recurrent_input)  # B x C x 256
                     x_c = block['c_mamba'](x_c)
-                    x_c = block['final_pool'](x_c)  # b c l//4 -> b c 1 using AvgPool1d
+                    x_c = block['final_pool'](x_c)  # B x C x 1
                     x_c = block['sigmoid'](x_c)  # Apply sigmoid after c_mamba
                     x_c = F.interpolate(x_c, size=x_t.size(-1), mode='nearest')  # b c 1 -> b c l
                     x_c = x_c * mask.to(x.dtype)

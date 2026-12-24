@@ -1,3 +1,6 @@
+# BSMamba2 (2026-12-02) integrates the modified RDFA-S6 backbone with
+# audio-visual fusion and adapted ActionFormer/TriDet detection heads.
+# See LICENSE and THIRD_PARTY_NOTICES.md.
 import math
 
 import torch

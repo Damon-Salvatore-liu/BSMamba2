@@ -4,9 +4,11 @@
 
 PyTorch implementation of BSMamba2 for localizing forged temporal segments in
 audio-visual videos. The model operates on pre-extracted video and audio features.
-It combines audio-visual relation fusion, temporal-channel Mamba2 processing with
-a transition gate, a temporal feature pyramid, quality focal loss, and
-distributional boundary regression.
+It adapts the [RDFA-S6 backbone](https://github.com/lsy0882/RDFA-S6)
+for temporal forgery localization with audio-visual relation fusion,
+Mamba2, a temporal transition gate and quality-aware boundary regression.
+See [model origins and citation](#model-origins-and-citation) and the
+[third-party notices](THIRD_PARTY_NOTICES.md).
 
 This release contains the full model, training and evaluation code, and two
 dataset configurations. It does not contain datasets, extracted features,
@@ -125,13 +127,55 @@ The public model registry name is `BSMamba2`. The historical registry name
 `RDFAS6` remains an alias for existing configurations; state-dictionary parameter
 names are unchanged.
 
-## Acknowledgments and License
+## Model origins and citation
 
-This implementation builds on [UMMAFormer](https://doi.org/10.1145/3581783.3613767)
-and [ActionFormer](https://github.com/happyharrycn/actionformer_release).
-It uses [Mamba2](https://github.com/state-spaces/mamba), with evaluation utilities
-derived from [ActivityNet](https://github.com/activitynet/ActivityNet).
-Source attribution comments are retained for borrowed utilities.
+We thank Sangyoun Lee, Juho Jung, Changdae Oh and Sunghee Yun for
+[RDFA-S6](https://arxiv.org/abs/2407.13078) and its
+[implementation](https://github.com/lsy0882/RDFA-S6). BSMamba2 inherits
+the two-layer convolutional embedding and recurrent stem. Each iteration
+reuses the same block weights. The temporal and channel branches have
+separate parameters. The channel path pools the input, processes channels,
+then applies average pooling and a sigmoid to gate the temporal features.
+The residual branch blocks use stride-two max pooling to build the pyramid.
 
-The upstream MIT license and copyright notice are preserved in [LICENSE](LICENSE).
-External packages, encoders, and datasets retain their respective licenses.
+The [model](libs/modeling/bsmamba2_meta_arch.py) and
+[blocks](libs/modeling/blocks.py) adapt this design as follows.
+
+- **Audio-visual relation fusion (AVRF)** projects both modalities and fuses
+  them with features derived from their absolute difference and product.
+- **Mamba2** replaces the upstream bidirectional S6 blocks with
+  [Dao and Gu's Mamba2](https://arxiv.org/abs/2405.21060). Each path runs
+  in one direction along its own axis. The historical names
+  `ResidualSharedBiMamba` and `FABS6` remain in the code.
+- **Temporal transition gate (TTG)** computes a second gate from absolute
+  differences between adjacent temporal outputs. A convolution, normalization
+  and sigmoid produce a mask that scales the channel-gated features.
+- **Quality focal loss (QFL) and distribution focal loss (DFL)** adapt
+  [Li et al., Generalized Focal Loss](https://arxiv.org/abs/2006.04388)
+  to quality-weighted classification and two temporal boundary distances.
+  DFL supplements the 1D DIoU regression loss.
+
+Please cite the original RDFA-S6 work when using this backbone.
+
+```bibtex
+@article{lee2024enhancing,
+  title={Enhancing Temporal Action Localization: Advanced S6 Modeling with Recurrent Mechanism},
+  author={Lee, Sangyoun and Jung, Juho and Oh, Changdae and Yun, Sunghee},
+  journal={arXiv preprint arXiv:2407.13078},
+  year={2024}
+}
+```
+
+We also thank the authors of [UMMAFormer](https://doi.org/10.1145/3581783.3613767),
+[ActionFormer](https://arxiv.org/abs/2202.07925), [TriDet](https://github.com/dingfengshi/TriDet)
+and [ActivityNet](https://github.com/activitynet/ActivityNet) for the
+multimodal localization framework, detection heads and evaluation utilities.
+
+## License
+
+BSMamba2 as a combined work is distributed under the
+[GNU General Public License, version 3](LICENSE). See
+[third-party notices](THIRD_PARTY_NOTICES.md) for the RDFA-S6 modifications,
+the [original RuiZhang MIT license](LICENSES/UMMAFormer-MIT.txt) and other
+upstream notices. External packages, encoders and datasets retain their
+respective licenses.

@@ -1,3 +1,5 @@
+# Modified from lsy0882/RDFA-S6 (GPL v3) for BSMamba2, released 2026-12-02.
+# Local registry and recurrent outputs. See LICENSE and THIRD_PARTY_NOTICES.md.
 import torch
 from torch import nn
 
