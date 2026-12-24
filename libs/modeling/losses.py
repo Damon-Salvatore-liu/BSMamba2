@@ -167,6 +167,9 @@ def ctr_diou_loss_1d(
 
     return loss
 
+# Loss reduction, GFL losses and Integral adapted from MMDetection
+# (Apache-2.0) for temporal localization in BSMamba2, released 2026-12-02.
+# Copyright (c) OpenMMLab. All rights reserved. See THIRD_PARTY_NOTICES.md.
 def reduce_loss(loss, reduction):
     """Reduce loss as specified.
 

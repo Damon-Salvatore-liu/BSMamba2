@@ -4,12 +4,14 @@
 
 PyTorch implementation of BSMamba2 for localizing forged temporal segments in
 audio-visual videos. The model operates on pre-extracted video and audio features.
-It combines audio-visual relation fusion, temporal-channel Mamba2 processing with
-a transition gate, a temporal feature pyramid, quality focal loss, and
-distributional boundary regression.
+It adapts the [RDFA-S6 backbone](https://github.com/lsy0882/RDFA-S6)
+for temporal forgery localization with audio-visual relation fusion,
+Mamba2, a temporal transition gate and quality-aware boundary regression.
+See [model origins and citation](#model-origins-and-citation) and the
+[third-party notices](THIRD_PARTY_NOTICES.md).
 
-This release contains the full model, training and evaluation code, and two
-dataset configurations. It does not contain datasets, extracted features,
+This release contains the full model, training and evaluation code, and three
+configurations for two datasets. It does not contain datasets, extracted features,
 pretrained checkpoints, experiment outputs, or paper figures.
 
 ## Installation
@@ -42,12 +44,23 @@ path to match the experimental configuration.
 
 ## Data and Features
 
-Obtain LAV-DF or AVDeepfake1M and prepare their annotations and features separately.
-The configurations use 384-dimensional visual features and 2048-dimensional
-BYOL-A audio features stored in `.npy` files with shape `[time, channels]`.
-The visual feature directory retains the experimental name
-`internvideo_videomaev2_s_k710_dl`; the encoder is the Kinetics-710-distilled
-VideoMAEv2-S model used through the InternVideo feature-extraction code.
+Obtain LAV-DF or AVDeepfake1M and prepare annotations and features separately.
+All configurations pair 2048-dimensional [BYOL-A](https://arxiv.org/abs/2103.06695)
+audio with visual features stored in `.npy` files of shape `[time, channels]`.
+Choose the visual representation to match the experiment and checkpoint.
+
+- **LAV-DF two-stream setting** uses [TSN](https://arxiv.org/abs/1608.00859)
+  RGB and optical flow, concatenated to 4096 channels. See the
+  [UMMAFormer feature preparation instructions](https://github.com/ymhzyj/UMMAFormer#readme).
+- **AVDeepfake1M, cross-dataset and efficiency settings** use 384-dimensional
+  [VideoMAEv2-S](https://arxiv.org/abs/2303.16727) features. The
+  [Kinetics-710 distilled ViT-S checkpoint](https://github.com/OpenGVLab/VideoMAEv2/blob/master/docs/MODEL_ZOO.md#distillation)
+  is the visual encoder. [InternVideo](https://github.com/OpenGVLab/InternVideo)
+  ([paper](https://arxiv.org/abs/2212.03191)) provides the extraction tooling,
+  reflected in the directory name `internvideo_videomaev2_s_k710_dl`.
+  Both datasets have a configuration with this input size. The commands
+  below run individual datasets. They do not automate transfer or profiling.
+
 Feature extraction code and encoder weights are not included here.
 
 Place the prepared files under `data/` as described in
@@ -58,30 +71,54 @@ resize the feature sequences to 768 steps before localization.
 
 ## Training
 
-Run commands from the repository root:
+Run from the repository root. Choose one configuration per run.
 
 ```bash
-# LAV-DF: train split; evaluate the full test split only after epoch 20.
+# LAV-DF with two-stream TSN
+python train.py configs/BSMamba2/lavdf_tsn_byola.yaml --eval
+
+# LAV-DF with VideoMAEv2-S
 python train.py configs/BSMamba2/lavdf_internvideo_byola.yaml --eval
 
-# AVDeepfake1M: full train split; evaluate the full val split only after epoch 10.
+# AVDeepfake1M with VideoMAEv2-S
 python train.py configs/BSMamba2/avdeepfake1m_internvideo_byola.yaml --eval
 ```
 
-| Configuration | Batch size | Learning rate | Total epochs | Evaluation split |
-| --- | --- | --- | --- | --- |
-| LAV-DF | 32 | 0.001 | 20 | test |
-| AVDeepfake1M | 32 | 0.001 | 10 | val |
+| Configuration | Video + audio channels | `num_bins` / `reg_max` | Total epochs | `val_split` / `test_split` | Output root |
+| --- | --- | --- | --- | --- | --- |
+| [LAV-DF TSN](configs/BSMamba2/lavdf_tsn_byola.yaml) | 4096 + 2048 | 20 / 20 | 15 + 5 = 20 | test / test | `paper_results/` |
+| [LAV-DF VideoMAEv2-S](configs/BSMamba2/lavdf_internvideo_byola.yaml) | 384 + 2048 | 8 / 8 | 15 + 5 = 20 | test / test | `outputs/lavdf/` |
+| [AVDeepfake1M VideoMAEv2-S](configs/BSMamba2/avdeepfake1m_internvideo_byola.yaml) | 384 + 2048 | 8 / 8 | 5 + 5 = 10 | val / val | `outputs/avdeepfake1m/` |
 
-The total epoch count is `opt.epochs + opt.warmup_epochs`: 15 + 5 for LAV-DF
-and 5 + 5 for AVDeepfake1M. `train_cfg.val_start_epoch` is one-based.
-Both configurations use the full AVRF/temporal-channel Mamba2/transition-gate
-model, QFL, and DFL, with `num_bins=8` and `reg_max=8` (nine discrete offsets,
-0 through 8). These commands reproduce the specified experiment protocols;
-the LAV-DF test split is not a separate hyperparameter-tuning validation split.
+All runs use the `train` split, batch size 32 and AdamW with base learning
+rate 0.001. [train.py](train.py) multiplies this rate by the number of
+configured devices (one by default). Total epochs include five warmup
+epochs. All three configurations enable AVRF, both Mamba2 paths, TTG,
+QFL and DFL. The model sets `recurrent=4` in one shared-weight stem block.
+Each boundary has `reg_max + 1` possible offsets, including zero.
+The TSN configuration uses the `RDFAS6` alias for the same BSMamba2 class.
 
-Outputs are written under `outputs/`. A resumable `last.pth.tar` is saved after
-every completed epoch. Resume a run or initialize a new fine-tuning run with:
+### Split and checkpoint policy
+
+`train.py --eval` reads `val_split`. The one-based `train_cfg.val_start_epoch`
+equals the final epoch in the two VideoMAEv2-S files and defaults to that
+epoch for TSN. Thus both supplied LAV-DF commands evaluate **test only
+at epoch 20**. A `model_best_*` filename from that run does not indicate
+selection on held-out development data. AVDeepfake1M evaluates **val at
+epoch 10**. Standalone `eval.py` reads `test_split` in every case.
+
+For **new LAV-DF model selection**, follow the
+[official validation loader](https://github.com/ControlNet/LAV-DF/blob/f385299f52c988d064f70ce6969adf755c7719f2/dataset/lavdf.py#L281-L316).
+Prepare [dev features and metadata](docs/data_format.md#lav-df), copy the
+chosen YAML, set `val_split: ['dev']` and keep `test_split: ['test']`.
+To compare epochs, set `train_cfg.val_start_epoch` to 1 in that copy and
+run `train.py` with the copy and `--eval`. Freeze choices on dev before a
+final test with `eval.py`. This is an optional protocol for future runs.
+The table documents the released settings and makes no claim of reproducing
+published scores.
+
+Each run saves a resumable `last.pth.tar` after every completed epoch.
+Resume a run or initialize a new fine-tuning run with matching weights.
 
 ```bash
 python train.py configs/BSMamba2/lavdf_internvideo_byola.yaml --resume checkpoints/last.pth.tar --eval
@@ -96,7 +133,11 @@ it. Reduce `loader.num_workers` if CPU or memory resources are limited.
 
 ## Evaluation
 
+Use a checkpoint trained with the corresponding feature dimensions and
+boundary bins. Replace the example paths with actual checkpoint files.
+
 ```bash
+python eval.py configs/BSMamba2/lavdf_tsn_byola.yaml checkpoints/lavdf_tsn.pth.tar --weights model --output-dir outputs/lavdf_tsn_eval
 python eval.py configs/BSMamba2/lavdf_internvideo_byola.yaml checkpoints/model.pth.tar --weights model --output-dir outputs/lavdf_eval
 python eval.py configs/BSMamba2/avdeepfake1m_internvideo_byola.yaml checkpoints/model.pth.tar --weights model --output-dir outputs/avdeepfake1m_eval
 ```
@@ -105,6 +146,15 @@ The commands above use `state_dict`, matching in-training evaluation.
 `--weights ema` selects `state_dict_ema`; this is the evaluator's default if
 `--weights` is omitted. Checkpoints are not bundled with this repository.
 Load only checkpoints from trusted sources.
+
+The [configuration defaults](libs/core/config.py) and YAML overrides keep
+scores above `pre_nms_thresh=0.001` and up to 2,000 candidates per level.
+The separate grid-duration cutoff is `duration_thresh=0.001`.
+[Class-agnostic Soft-NMS](libs/utils/nms.py) uses
+[Gaussian decay](libs/utils/csrc/nms_cpu.cpp) with `nms_sigma=0.75` and
+`min_score=0.001`. Segment voting refines boundaries using neighbors with
+temporal IoU at least `voting_thresh=0.9`. At most 100 detections remain
+per video.
 
 The evaluator reports mAP over temporal IoU thresholds 0.50:0.05:0.95 and
 AR@50, AR@20, AR@10, and AR@5. Results are saved to `test_results.json` and
@@ -125,13 +175,55 @@ The public model registry name is `BSMamba2`. The historical registry name
 `RDFAS6` remains an alias for existing configurations; state-dictionary parameter
 names are unchanged.
 
-## Acknowledgments and License
+## Model origins and citation
 
-This implementation builds on [UMMAFormer](https://doi.org/10.1145/3581783.3613767)
-and [ActionFormer](https://github.com/happyharrycn/actionformer_release).
-It uses [Mamba2](https://github.com/state-spaces/mamba), with evaluation utilities
-derived from [ActivityNet](https://github.com/activitynet/ActivityNet).
-Source attribution comments are retained for borrowed utilities.
+We thank Sangyoun Lee, Juho Jung, Changdae Oh and Sunghee Yun for
+[RDFA-S6](https://arxiv.org/abs/2407.13078) and its
+[implementation](https://github.com/lsy0882/RDFA-S6). BSMamba2 inherits
+the two-layer convolutional embedding and recurrent stem. Each iteration
+reuses the same block weights. The temporal and channel branches have
+separate parameters. The channel path pools the input, processes channels,
+then applies average pooling and a sigmoid to gate the temporal features.
+The residual branch blocks use stride-two max pooling to build the pyramid.
 
-The upstream MIT license and copyright notice are preserved in [LICENSE](LICENSE).
-External packages, encoders, and datasets retain their respective licenses.
+The [model](libs/modeling/bsmamba2_meta_arch.py) and
+[blocks](libs/modeling/blocks.py) adapt this design as follows.
+
+- **Audio-visual relation fusion (AVRF)** projects both modalities and fuses
+  them with features derived from their absolute difference and product.
+- **Mamba2** replaces the upstream bidirectional S6 blocks with
+  [Dao and Gu's Mamba2](https://arxiv.org/abs/2405.21060). Each path runs
+  in one direction along its own axis. The historical names
+  `ResidualSharedBiMamba` and `FABS6` remain in the code.
+- **Temporal transition gate (TTG)** computes a second gate from absolute
+  differences between adjacent temporal outputs. A convolution, normalization
+  and sigmoid produce a mask that scales the channel-gated features.
+- **Quality focal loss (QFL) and distribution focal loss (DFL)** adapt
+  [Li et al., Generalized Focal Loss](https://arxiv.org/abs/2006.04388)
+  to quality-weighted classification and two temporal boundary distances.
+  DFL supplements the 1D DIoU regression loss.
+
+Please cite the original RDFA-S6 work when using this backbone.
+
+```bibtex
+@article{lee2024enhancing,
+  title={Enhancing Temporal Action Localization: Advanced S6 Modeling with Recurrent Mechanism},
+  author={Lee, Sangyoun and Jung, Juho and Oh, Changdae and Yun, Sunghee},
+  journal={arXiv preprint arXiv:2407.13078},
+  year={2024}
+}
+```
+
+We also thank the authors of [UMMAFormer](https://doi.org/10.1145/3581783.3613767),
+[ActionFormer](https://arxiv.org/abs/2202.07925), [TriDet](https://github.com/dingfengshi/TriDet)
+and [ActivityNet](https://github.com/activitynet/ActivityNet) for the
+multimodal localization framework, detection heads and evaluation utilities.
+
+## License
+
+BSMamba2 as a combined work is distributed under the
+[GNU General Public License, version 3](LICENSE). See
+[third-party notices](THIRD_PARTY_NOTICES.md) for the RDFA-S6 modifications,
+the [original RuiZhang MIT license](LICENSES/UMMAFormer-MIT.txt) and other
+upstream notices. External packages, encoders and datasets retain their
+respective licenses.
